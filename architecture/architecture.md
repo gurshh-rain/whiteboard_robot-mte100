@@ -98,3 +98,13 @@ The robot currently has several sensors configured in `main.cpp` that are underu
 ### 4. Inertial Sensor (Advanced Stabilization)
 *   **Drift Compensation**: Currently used for turns, but it can be used during *straight* lines. If the inertial sensor detects a heading change while `drivePathSegment` is running (meaning the robot is veering left or right), the software can automatically apply a corrective power offset to the motors to keep the line straight.
 *   **Tilt Detection**: Detect if the robot has been tipped over or is sliding, triggering a safety shutdown of the motors to prevent gear damage.
+
+### Special Feature: "Lift-and-Resume" Capability
+It is possible to implement a system that detects when the robot is lifted off the whiteboard and pauses execution until it is replaced.
+
+*   **Mechanism**: Use the **Optical Sensor** to monitor surface reflection.
+*   **Logic**: 
+    *   **Detection**: While drawing, the robot continuously monitors the light intensity. A sudden drop in reflected light indicates the robot has been lifted.
+    *   **Pause**: The robot immediately halts all motor movement and enters a "Waiting" state.
+    *   **Recovery**: The system monitors the sensor until the reflected light returns to "whiteboard" levels.
+    *   **Resume**: Once contact is re-established, the robot resumes the current path segment from the exact coordinate where it was interrupted.
