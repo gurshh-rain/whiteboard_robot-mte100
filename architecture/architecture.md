@@ -78,3 +78,23 @@ graph TD
     style Preset_Logic fill:#e1f5fe,stroke:#01579b,stroke-width:2px
     style Hardware_Interface fill:#f1f8e9,stroke:#33691e,stroke-width:2px
 ```
+
+## Sensor Integration Suggestions
+
+The robot currently has several sensors configured in `main.cpp` that are underutilized. Here are four ways to integrate them to make the system more robust and "intelligent":
+
+### 1. Optical Sensor (Color/Light Detection)
+*   **Automatic Start/Stop**: Program the robot to start drawing only when it detects a specific color (e.g., a green "Start" square) on the whiteboard.
+*   **Border Detection**: If the robot detects the white of the board transitioning to a different color (the frame of the board), it can trigger an emergency stop to prevent it from driving off the edge.
+
+### 2. Distance Sensor (Proximity Detection)
+*   **Collision Avoidance**: Implement a "Safety Bubble." If the distance sensor detects an object (like a human hand or a marker) within 10cm, the robot should pause all movement and wait for the path to clear.
+*   **Board Calibration**: Use the sensor to detect the exact distance to the whiteboard to ensure the robot is perfectly aligned before starting the first stroke.
+
+### 3. Bumper Sensor (Tactile Feedback)
+*   **Physical Home Positioning**: Instead of relying solely on encoders for the start position, the robot can drive backward until the bumper is pressed against a wall or block, establishing a guaranteed $(0,0)$ coordinate.
+*   **User Interaction**: Use the bumper as a "Cancel" button. If a user bumps the robot during a dynamic path, it can immediately stop and return to the mode menu.
+
+### 4. Inertial Sensor (Advanced Stabilization)
+*   **Drift Compensation**: Currently used for turns, but it can be used during *straight* lines. If the inertial sensor detects a heading change while `drivePathSegment` is running (meaning the robot is veering left or right), the software can automatically apply a corrective power offset to the motors to keep the line straight.
+*   **Tilt Detection**: Detect if the robot has been tipped over or is sliding, triggering a safety shutdown of the motors to prevent gear damage.
