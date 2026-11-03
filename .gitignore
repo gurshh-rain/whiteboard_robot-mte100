@@ -1,0 +1,4 @@
+/bin
+/build
+/simulator/build
+compile_commands.json

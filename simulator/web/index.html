@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VEX IQ Brain Simulator</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="eyebrow">LOCAL C++ PREVIEW</p>
+        <h1>VEX IQ Brain</h1>
+      </div>
+      <div class="status running" id="status">
+        <span></span>
+        <strong>Starting</strong>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <div class="brain">
+        <div class="brand">VEX <b>IQ</b></div>
+        <div class="screen-bezel">
+          <canvas id="screen" width="160" height="108" aria-label="VEX IQ Brain screen"></canvas>
+          <div class="screen-glare"></div>
+        </div>
+        <div class="button-stack" aria-label="Brain side buttons">
+          <button data-button="left" title="Brain.buttonLeft">
+            <span class="arrow left"></span>
+          </button>
+          <button data-button="check" title="Brain.buttonCheck">
+            <span class="check"></span>
+          </button>
+          <button data-button="right" title="Brain.buttonRight">
+            <span class="arrow right"></span>
+          </button>
+        </div>
+        <div class="speaker">
+          <i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+
+      <aside>
+        <p class="label">LIVE PROGRAM</p>
+        <h2>src/main.cpp</h2>
+        <p>The simulator rebuilds automatically whenever you save your C++ file.</p>
+        <div class="controls">
+          <button class="restart" id="restart">Rebuild &amp; restart</button>
+        </div>
+        <div class="key-guide">
+          <span><kbd>←</kbd> Left</span>
+          <span><kbd>Enter</kbd> Check</span>
+          <span><kbd>→</kbd> Right</span>
+        </div>
+        <pre id="message">Waiting for compiler...</pre>
+      </aside>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

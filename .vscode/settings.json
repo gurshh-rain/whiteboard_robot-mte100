@@ -1,0 +1,6 @@
+{
+	"C_Cpp.default.systemIncludePath": [
+		"${config:vexrobotics.vexcode.Cpp.Sdk.Home}/IQ2/IQ2_20250520_15_00_00/vexiq2/gcc/include/sys"
+	],
+	"C_Cpp.default.compilerPath": "/Users/user/Library/Application Support/Code/User/globalStorage/vexrobotics.vexcode/tools/cpp/toolchain_osxarm64/clang/bin/clang"
+}
