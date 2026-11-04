@@ -521,6 +521,6 @@ int main() {
     path_pre_shape();
 
   } else {
-    dynamicPath();
+    imagePath();
   }
 }

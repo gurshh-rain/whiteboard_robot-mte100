@@ -143,9 +143,14 @@ const server = http.createServer((request, response) => {
   serveFile(request, response);
 });
 
-fs.watch(path.join(root, "src", "main.cpp"), () => {
-  clearTimeout(restartTimer);
-  restartTimer = setTimeout(startProgram, 250);
+[
+  path.join(root, "src", "main.cpp"),
+  path.join(__dirname, "include", "vex.h")
+].forEach(file => {
+  fs.watch(file, () => {
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(startProgram, 250);
+  });
 });
 
 server.listen(port, "127.0.0.1", () => {
