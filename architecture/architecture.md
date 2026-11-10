@@ -13,13 +13,12 @@ graph TD
     end
 
     subgraph Hardware_Layer [Physical Robot / VEX IQ Gen 2]
-        L_MOT[Left Motor - Port 1]
-        R_MOT[Right Motor - Port 6]
-        SENS_I[Inertial Sensor]
-        SENS_O[Optical Sensor - Port 3]
-        SENS_D[Distance Sensor - Port 7]
-        SENS_B[Bumper - Port 8]
-        SENS_T[TouchLED - Port 2]
+        L_MOT[Left Motor - Port 7]
+        R_MOT[Right Motor - Port 10]
+        M_MOT[Marker Motor - Port 2]
+        SENS_I[Inertial Sensor - Brain Internal]
+        SENS_O[Optical Sensor - Port 9]
+        SENS_B[Bumper - Port 6]
         SCREEN[Brain Screen]
     end
 

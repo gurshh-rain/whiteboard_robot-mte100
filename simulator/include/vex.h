@@ -32,7 +32,10 @@ inline std::mutex outputMutex;
 
 struct motorState {
   double position = 0;
-  int speed = 0;
+  double speed = 0;
+  //mechanical end stops, e.g. the marker hitting the board
+  double minPosition = -1e9;
+  double maxPosition = 1e9;
   std::chrono::steady_clock::time_point updated = std::chrono::steady_clock::now();
 };
 
@@ -46,13 +49,15 @@ inline void updateMotor(int port) {
   auto now = std::chrono::steady_clock::now();
   double seconds = std::chrono::duration<double>(now - state.updated).count();
   state.position += state.speed * 6.0 * seconds;
+  if (state.position > state.maxPosition) state.position = state.maxPosition;
+  if (state.position < state.minPosition) state.position = state.minPosition;
   state.updated = now;
 }
 
 inline void updateInertial() {
   auto now = std::chrono::steady_clock::now();
   double seconds = std::chrono::duration<double>(now - inertialUpdated).count();
-  inertialRotation += (motors[PORT1].speed - motors[PORT6].speed) * 1.8 * seconds;
+  inertialRotation += (motors[PORT7].speed - motors[PORT10].speed) * 1.8 * seconds;
   inertialUpdated = now;
 }
 
@@ -80,7 +85,7 @@ inline void emit(const std::string &message) {
 // VEX Constants
 enum Direction { forward, reverse };
 enum Unit { percent, degrees, msec };
-enum BrakeMode { brake };
+enum BrakeMode { brake, hold, coast };
 
 class color {
  public:
@@ -135,8 +140,12 @@ inline void vexTaskSleep(int amount) {
 
 class motor {
  public:
-  motor(int port, int gears = 1, bool reversed = false) : port_(port) {}
-  void spin(Direction dir, int speed, Unit) {
+  motor(int port, int gears = 1, bool reversed = false) : port_(port) {
+    //the marker motor stalls on the board 120 degrees down
+    if (port == PORT2) simulator::motors[port].maxPosition = 120;
+  }
+  void setMaxTorque(double, Unit) {}
+  void spin(Direction dir, double speed, Unit) {
     simulator::updateInertial();
     simulator::updateMotor(port_);
     simulator::motors[port_].speed = dir == forward ? speed : -speed;
@@ -144,9 +153,9 @@ class motor {
                     ",\"dir\":" + std::to_string(dir) +
                     ",\"speed\":" + std::to_string(speed) + "}");
   }
-  int position(Unit) {
+  double position(Unit) {
     simulator::updateMotor(port_);
-    return static_cast<int>(simulator::motors[port_].position);
+    return simulator::motors[port_].position;
   }
   void resetPosition() {
     simulator::updateMotor(port_);
@@ -165,7 +174,7 @@ class motor {
 class motor_group {
  public:
   motor_group(motor &m1, motor &m2) : m1_(m1), m2_(m2) {}
-  void spin(Direction dir, int speed, Unit) {
+  void spin(Direction dir, double speed, Unit) {
     m1_.spin(dir, speed, percent);
     m2_.spin(dir, speed, percent);
     simulator::emit("{\"op\":\"groupSpin\",\"dir\":" + std::to_string(dir) + ",\"speed\":" + std::to_string(speed) + "}");
@@ -174,7 +183,7 @@ class motor_group {
     m1_.stop(brake_type);
     m2_.stop(brake_type);
   }
-  int position(Unit unit) { return m1_.position(unit); }
+  double position(Unit unit) { return m1_.position(unit); }
   void resetPosition() {
     m1_.resetPosition();
     m2_.resetPosition();
@@ -187,15 +196,16 @@ class motor_group {
 
 class inertial {
  public:
+  explicit inertial(int port = 0) {}
   void calibrate() {}
   bool isCalibrating() { return false; }
   void setRotation(int angle, Unit) {
     simulator::updateInertial();
     simulator::inertialRotation = angle;
   }
-  int rotation(Unit) {
+  double rotation(Unit) {
     simulator::updateInertial();
-    return static_cast<int>(simulator::inertialRotation);
+    return simulator::inertialRotation;
   }
 };
 
