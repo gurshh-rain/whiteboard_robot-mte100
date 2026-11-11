@@ -107,3 +107,53 @@ It is possible to implement a system that detects when the robot is lifted off t
     *   **Pause**: The robot immediately halts all motor movement and enters a "Waiting" state.
     *   **Recovery**: The system monitors the sensor until the reflected light returns to "whiteboard" levels.
     *   **Resume**: Once contact is re-established, the robot resumes the current path segment from the exact coordinate where it was interrupted.
+
+## `main.cpp` Functions in Simple Terms
+
+### Marker functions
+
+- **`lowerMarker()`**: Runs the marker motor downward at low speed. It checks whether the motor has stopped moving, which means the marker has touched the drawing surface, and then stops the motor.
+- **`liftMarker()`**: Runs the marker motor backward until the marker has lifted by the configured number of degrees, then stops the motor.
+
+### Basic movement functions
+
+- **`rotateRobot(angle, speed)`**: Turns the robot by a requested number of degrees. A positive angle turns one way and a negative angle turns the other way. The inertial sensor is used to stop close to the requested angle.
+- **`drivePathSegment(targetDegrees)`**: Drives both wheels forward until the left motor has rotated by the requested amount. It slows down near the end of the movement.
+
+### Position and angle functions
+
+- **`resetOdometry(x, y, heading)`**: Sets the robot's believed starting position and direction. It also records the current wheel positions so later movement can be measured.
+- **`updateOdometry()`**: Estimates the robot's new position using the distance travelled by both wheels and the direction reported by the inertial sensor.
+- **`wrapAngle(angle)`**: Changes an angle so it stays between -180 and 180 degrees. This helps the robot choose the shorter direction when turning.
+- **`headingErrorTo(x, y)`**: Calculates how many degrees the robot must turn to face a target point.
+
+### Pure-pursuit functions
+
+- **`findLookahead(xs, ys, count, progress, lookX, lookY)`**: Finds a point farther ahead on the path for the robot to chase. It imagines a circle around the robot and finds where that circle crosses the path.
+- **`followSubpath(xs, ys, count)`**: Follows one smooth section of a path. It repeatedly finds a lookahead point, calculates how sharply to turn, and gives the left and right motors different speeds.
+- **`cornerAngle(xs, ys, i)`**: Measures how sharp the path turns at one point. It is used to decide whether the robot can drive smoothly through the point or should stop and pivot.
+- **`purePursuitPath(path, count)`**: Draws a complete path using pure pursuit. It groups points by stroke, lifts the marker while travelling between strokes, lowers it while drawing, and splits strokes at sharp corners.
+
+### Alternative path functions
+
+- **`pointToPointPath(path, count)`**: Follows the path using the simpler turn-then-drive method. The robot turns toward each new point and then drives straight to it.
+- **`runPath(path, count)`**: Chooses whether to use pure pursuit or point-to-point movement based on `USE_PURE_PURSUIT`, then runs the selected controller.
+- **`dynamicPath()`**: Sends `ROBOT_PATH` from `path_data.h` to `runPath()`.
+- **`imagePath()`**: Sends `IMAGE_PATH` from `image_path_data.h` to `runPath()`.
+
+### Setup and menu functions
+
+- **`calibrateDrivetrain()`**: Calibrates the inertial sensor before the robot starts moving.
+- **`printModeMenu()`**: Displays the preset-shape and dynamic-path choices on the Brain screen.
+- **`displayShapes()`**: Lets the user choose a square, circle, or triangle using the Brain buttons.
+
+### Preset-shape functions
+
+- **`drawSquare(speed)`**: Drives four straight sides and makes three 90-degree turns to draw a square.
+- **`drawCircle(speed)`**: Runs the two drive motors at different speeds until the inertial sensor measures one complete rotation.
+- **`drawTriangle(speed)`**: Drives three straight sides and makes two 120-degree turns to draw a triangle.
+- **`path_pre_shape()`**: Lowers the marker, calls the selected preset-shape function, and lifts the marker when drawing is complete.
+
+### Main program
+
+- **`main()`**: Calibrates the robot, displays the menus, reads the user's selection, and starts either the selected preset shape or the dynamic path.

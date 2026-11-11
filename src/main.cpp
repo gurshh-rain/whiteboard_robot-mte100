@@ -21,34 +21,27 @@
 #include "image_path_data.h"
 #include "vex.h"
 
-// Allows for easier use of the VEX Library
 using namespace vex;
 
-// Brain should be defined by default
 brain Brain;
 
-// Robot configuration code.
 inertial BrainInertial = inertial();
-motor LeftDrive = motor(PORT7, 1, false);
-motor RightDrive = motor(PORT10, 1, true);
+motor LeftDrive = motor(PORT6, 1, false);
+motor RightDrive = motor(PORT3, 1, true);
 
 motor_group DriveMotors = motor_group(LeftDrive, RightDrive);
 
-//forward = marker down, flip the last argument if it moves the wrong way
-motor MarkerMotor = motor(PORT2, 1, false);
-bumper Bumper6 = bumper(PORT6);
-optical Optical9 = optical(PORT9);
+motor MarkerMotor = motor(PORT7, 1, false);
+bumper Bumper6 = bumper(PORT12);
+optical Optical9 = optical(PORT5);
 
-//100 pixels on screen = 50 units of distance on floor (0.5cm per pixel rn):
 const float PIXELS_TO_UNITS = 0.1;
 const int PATH_SPEED = 50;
 const int TURN_SPEED = 20;
 
 //marker tuning
-const int MARKER_DOWN_SPEED = 30;
+const int MARKER_DOWN_SPEED = 10;
 const int MARKER_UP_SPEED = 50;
-const float MARKER_HOLD_TORQUE = 20;    //percent, low so the motor doesn't overheat pressing down
-const int MARKER_HOLD_SPEED = 10;
 const float MARKER_LIFT_DEGREES = 90;   //how far above the contact point to lift
 const float MARKER_STALL_DEGREES = 2;   //moving less than this in 100ms = touching the board
 const int MARKER_TIMEOUT_MSEC = 2000;
@@ -56,14 +49,15 @@ const int MARKER_TIMEOUT_MSEC = 2000;
 bool markerIsDown = false;
 float markerContactPosition = 0;
 
-//drives the marker down until it stalls on the board, then keeps light pressure on it
+
+//drives the marker down until it stalls on the board, then stops the motor
 void lowerMarker() {
   if (markerIsDown) {
     return;
   }
 
-  MarkerMotor.setMaxTorque(100, percent);
-  MarkerMotor.spin(forward, MARKER_DOWN_SPEED, percent);
+  MarkerMotor.setVelocity(MARKER_DOWN_SPEED, percent);
+  MarkerMotor.spin(forward);
   //let it get moving before checking for a stall
   wait(150, msec);
 
@@ -80,8 +74,7 @@ void lowerMarker() {
   }
 
   markerContactPosition = MarkerMotor.position(degrees);
-  MarkerMotor.setMaxTorque(MARKER_HOLD_TORQUE, percent);
-  MarkerMotor.spin(forward, MARKER_HOLD_SPEED, percent);
+  MarkerMotor.stop(brake);
   markerIsDown = true;
 }
 
@@ -90,8 +83,8 @@ void liftMarker() {
     return;
   }
 
-  MarkerMotor.setMaxTorque(100, percent);
-  MarkerMotor.spin(reverse, MARKER_UP_SPEED, percent);
+  MarkerMotor.setVelocity(MARKER_UP_SPEED, percent);
+  MarkerMotor.spin(reverse);
 
   int elapsed = 0;
   while (MarkerMotor.position(degrees) > markerContactPosition - MARKER_LIFT_DEGREES &&
@@ -100,7 +93,7 @@ void liftMarker() {
     elapsed += 20;
   }
 
-  MarkerMotor.stop(hold);
+  MarkerMotor.stop(brake);
   markerIsDown = false;
 }
 
@@ -194,25 +187,12 @@ struct Pose {
 Pose robotPose = {0, 0, 0};
 float lastLeftDegrees = 0;
 float lastRightDegrees = 0;
+float odometryHeadingOffset = 0;
 
-//maps path cm back onto the brain screen
-struct ScreenMap {
-  int minX;
-  int minY;
-  float scale;
-};
-
-int screenX(float xCm, ScreenMap map) {
-  return 5 + (xCm / PIXELS_TO_UNITS - map.minX) * map.scale;
-}
-
-int screenY(float yCm, ScreenMap map) {
-  return 5 + (yCm / PIXELS_TO_UNITS - map.minY) * map.scale;
-}
-
-void resetOdometry(float x, float y) {
+void resetOdometry(float x, float y, float heading = 0) {
   BrainInertial.setRotation(0, degrees);
-  robotPose = {x, y, 0};
+  odometryHeadingOffset = heading;
+  robotPose = {x, y, heading};
   lastLeftDegrees = LeftDrive.position(degrees);
   lastRightDegrees = RightDrive.position(degrees);
 }
@@ -224,7 +204,7 @@ void updateOdometry() {
   lastLeftDegrees = left;
   lastRightDegrees = right;
 
-  float newHeading = BrainInertial.rotation(degrees);
+  float newHeading = odometryHeadingOffset + BrainInertial.rotation(degrees);
   //integrate along the average heading over this step
   float midHeading = (robotPose.heading + newHeading) / 2.0 * DEG_TO_RAD;
   robotPose.x += distanceCm * cos(midHeading);
@@ -282,7 +262,7 @@ bool findLookahead(const float *xs, const float *ys, int count, float &progress,
 }
 
 //follows one smooth piece of path (no sharp corners) with pure pursuit
-void followSubpath(const float *xs, const float *ys, int count, ScreenMap map, bool drawing = true) {
+void followSubpath(const float *xs, const float *ys, int count) {
   if (count < 2) {
     return;
   }
@@ -303,17 +283,8 @@ void followSubpath(const float *xs, const float *ys, int count, ScreenMap map, b
   float lookX = xs[1];
   float lookY = ys[1];
 
-  Brain.Screen.setPenColor(color::white);
-
   while (true) {
-    float prevX = robotPose.x;
-    float prevY = robotPose.y;
     updateOdometry();
-    if (drawing) {
-      Brain.Screen.drawLine(screenX(prevX, map), screenY(prevY, map),
-                            screenX(robotPose.x, map), screenY(robotPose.y, map));
-    }
-
     float toEndX = endX - robotPose.x;
     float toEndY = endY - robotPose.y;
     float distanceToEnd = sqrt(toEndX * toEndX + toEndY * toEndY);
@@ -381,7 +352,7 @@ float cornerAngle(const float *xs, const float *ys, int i) {
 }
 
 template <typename Point>
-void purePursuitPath(const Point *path, int count, ScreenMap map) {
+void purePursuitPath(const Point *path, int count) {
   static float xs[MAX_STROKE_POINTS];
   static float ys[MAX_STROKE_POINTS];
 
@@ -413,7 +384,7 @@ void purePursuitPath(const Point *path, int count, ScreenMap map) {
       liftMarker();
       float transitX[2] = {robotPose.x, xs[0]};
       float transitY[2] = {robotPose.y, ys[0]};
-      followSubpath(transitX, transitY, 2, map, false);
+      followSubpath(transitX, transitY, 2);
     }
 
     lowerMarker();
@@ -422,7 +393,7 @@ void purePursuitPath(const Point *path, int count, ScreenMap map) {
     int start = 0;
     for (int j = 1; j < n; j++) {
       if (j == n - 1 || cornerAngle(xs, ys, j) > CORNER_ANGLE_DEG) {
-        followSubpath(xs + start, ys + start, j - start + 1, map);
+        followSubpath(xs + start, ys + start, j - start + 1);
         start = j;
       }
     }
@@ -432,26 +403,28 @@ void purePursuitPath(const Point *path, int count, ScreenMap map) {
 }
 
 template <typename Point>
-void pointToPointPath(const Point *path, int count, ScreenMap map) {
+void pointToPointPath(const Point *path, int count) {
   float currentHeading = 0;
 
+  BrainInertial.setRotation(0, degrees);
   for (int i = 1; i < count; i++) {
-    Point prev = path[i-1];
+    Point prev = path[i - 1];
     Point curr = path[i];
 
     float dx = curr.x - prev.x;
     float dy = curr.y - prev.y;
     float pixelDistance = sqrt(dx * dx + dy * dy);
+    bool drawing = prev.stroke == curr.stroke;
+
+    //marker up when moving between strokes
+    if (drawing) {
+      lowerMarker();
+    } else {
+      liftMarker();
+    }
 
     //ignore duplicate points
     if (pixelDistance >= 1) {
-      //marker up when moving between strokes
-      if (prev.stroke == curr.stroke) {
-        lowerMarker();
-      } else {
-        liftMarker();
-      }
-
       //use atan2 for relative heading
       float targetHeading = atan2(dy, dx) * 180.0 / 3.14159;
       float turnAngle = wrapAngle(targetHeading - currentHeading);
@@ -463,14 +436,6 @@ void pointToPointPath(const Point *path, int count, ScreenMap map) {
       float targetDegrees = distanceCm * DEGREES_PER_CM;
 
       drivePathSegment(targetDegrees);
-      if (prev.stroke == curr.stroke) {
-        Brain.Screen.setPenColor(color::white);
-        int x1 = 5 + (prev.x - map.minX) * map.scale;
-        int y1 = 5 + (prev.y - map.minY) * map.scale;
-        int x2 = 5 + (curr.x - map.minX) * map.scale;
-        int y2 = 5 + (curr.y - map.minY) * map.scale;
-        Brain.Screen.drawLine(x1, y1, x2, y2);
-      }
     }
   }
   DriveMotors.stop(brake);
@@ -479,65 +444,12 @@ void pointToPointPath(const Point *path, int count, ScreenMap map) {
 
 template <typename Point>
 void runPath(const Point *path, int count) {
-  int minX = path[0].x;
-  int maxX = path[0].x;
-  int minY = path[0].y;
-  int maxY = path[0].y;
+  Brain.Screen.clearScreen();
 
-  for (int i = 1; i < count; i++) {
-    if (path[i].x < minX) {
-      minX = path[i].x;
-    }
-    if (path[i].x > maxX) {
-      maxX = path[i].x;
-    }
-    if (path[i].y < minY) {
-      minY = path[i].y;
-    }
-    if (path[i].y > maxY) {
-      maxY = path[i].y;
-    }
-  }
-
-  int pathWidth = maxX - minX;
-  int pathHeight = maxY - minY;
-  if (pathWidth == 0) {
-    pathWidth = 1;
-  }
-  if (pathHeight == 0) {
-    pathHeight = 1;
-  }
-
-  //scale drawing to screen
-  float scaleX = 150.0 / pathWidth;
-  float scaleY = 98.0 / pathHeight;
-  float screenScale = scaleX;
-  if (scaleY < scaleX) {
-    screenScale = scaleY;
-  }
-  ScreenMap map = {minX, minY, screenScale};
-
-  Brain.Screen.clearScreen(color::black);
-  Brain.Screen.setPenWidth(2);
-  Brain.Screen.setPenColor("#404040");
-
-  //draw grey path
-  for (int i = 1; i < count; i++) {
-    if (path[i - 1].stroke == path[i].stroke) {
-      int x1 = 5 + (path[i - 1].x - minX) * screenScale;
-      int y1 = 5 + (path[i - 1].y - minY) * screenScale;
-      int x2 = 5 + (path[i].x - minX) * screenScale;
-      int y2 = 5 + (path[i].y - minY) * screenScale;
-      Brain.Screen.drawLine(x1, y1, x2, y2);
-    }
-  }
-
-  //pure pursuit draws the robot's actual tracked position in white,
-  //point to point draws each target segment once it's done
   if (USE_PURE_PURSUIT) {
-    purePursuitPath(path, count, map);
+    purePursuitPath(path, count);
   } else {
-    pointToPointPath(path, count, map);
+    pointToPointPath(path, count);
   }
 }
 
@@ -684,8 +596,10 @@ void drawSquare(int speed){
     }
     DriveMotors.stop(brake);
     wait(250, msec);
-    rotateRobot(90, 20);
-    wait(250, msec);
+    if (i < 3) {
+      rotateRobot(90, 20);
+      wait(250, msec);
+    }
   }
 }
 
@@ -710,12 +624,15 @@ void drawTriangle(int speed){
     }
     DriveMotors.stop(brake);
     wait(250, msec);
-    rotateRobot(120, 20);
-    wait(250, msec);
+    if (i < 2) {
+      rotateRobot(120, 20);
+      wait(250, msec);
+    }
   }
 }
 
 void path_pre_shape() {
+  BrainInertial.setRotation(0, degrees);
   lowerMarker();
 
   //Square
@@ -776,6 +693,6 @@ int main() {
     path_pre_shape();
 
   } else {
-    imagePath();
+    dynamicPath();
   }
 }
