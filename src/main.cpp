@@ -32,12 +32,16 @@ motor RightDrive = motor(PORT3, 1, true);
 motor_group DriveMotors = motor_group(LeftDrive, RightDrive);
 
 motor MarkerMotor = motor(PORT7, 1, false);
-bumper Bumper6 = bumper(PORT12);
+distance Distance12 = distance(PORT12);
 optical Optical9 = optical(PORT5);
 
 const float PIXELS_TO_UNITS = 0.1;
 const int PATH_SPEED = 50;
 const int TURN_SPEED = 20;
+
+double WHITEBOARD_WIDTH = 0;
+double WHITEBOARD_HEIGHT = 0;
+float PATH_SCALE = 1;
 
 //marker tuning
 const int MARKER_DOWN_SPEED = 10;
@@ -48,7 +52,6 @@ const int MARKER_TIMEOUT_MSEC = 2000;
 
 bool markerIsDown = false;
 float markerContactPosition = 0;
-
 
 //drives the marker down until it stalls on the board, then stops the motor
 void lowerMarker() {
@@ -357,7 +360,9 @@ void purePursuitPath(const Point *path, int count) {
   static float ys[MAX_STROKE_POINTS];
 
   //robot starts on the first point facing +x
-  resetOdometry(path[0].x * PIXELS_TO_UNITS, path[0].y * PIXELS_TO_UNITS);
+  float originX = path[0].x * PIXELS_TO_UNITS;
+  float originY = path[0].y * PIXELS_TO_UNITS;
+  resetOdometry(originX, originY);
 
   int i = 0;
   while (i < count) {
@@ -365,8 +370,8 @@ void purePursuitPath(const Point *path, int count) {
     int stroke = path[i].stroke;
     int n = 0;
     while (i < count && path[i].stroke == stroke) {
-      float x = path[i].x * PIXELS_TO_UNITS;
-      float y = path[i].y * PIXELS_TO_UNITS;
+      float x = originX + (path[i].x - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE;
+      float y = originY + (path[i].y - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE;
       bool farEnough = n == 0 ||
           sqrt((x - xs[n - 1]) * (x - xs[n - 1]) + (y - ys[n - 1]) * (y - ys[n - 1])) >= MIN_POINT_SPACING_CM;
       if (farEnough && n < MAX_STROKE_POINTS) {
@@ -432,7 +437,7 @@ void pointToPointPath(const Point *path, int count) {
       rotateRobot(turnAngle, TURN_SPEED);
       currentHeading = targetHeading;
 
-      float distanceCm = pixelDistance * PIXELS_TO_UNITS;
+      float distanceCm = pixelDistance * PIXELS_TO_UNITS * PATH_SCALE;
       float targetDegrees = distanceCm * DEGREES_PER_CM;
 
       drivePathSegment(targetDegrees);
@@ -444,6 +449,26 @@ void pointToPointPath(const Point *path, int count) {
 
 template <typename Point>
 void runPath(const Point *path, int count) {
+  PATH_SCALE = 1;
+  if (WHITEBOARD_WIDTH > 0 && WHITEBOARD_HEIGHT > 0) {
+    int minX = path[0].x, maxX = path[0].x;
+    int minY = path[0].y, maxY = path[0].y;
+    for (int i = 1; i < count; i++) {
+      if (path[i].x < minX) minX = path[i].x;
+      if (path[i].x > maxX) maxX = path[i].x;
+      if (path[i].y < minY) minY = path[i].y;
+      if (path[i].y > maxY) maxY = path[i].y;
+    }
+    float pathWidth = (maxX - minX) * PIXELS_TO_UNITS;
+    float pathHeight = (maxY - minY) * PIXELS_TO_UNITS;
+    if (pathWidth < 1) pathWidth = 1;
+    if (pathHeight < 1) pathHeight = 1;
+    float scaleX = WHITEBOARD_WIDTH / pathWidth;
+    float scaleY = WHITEBOARD_HEIGHT / pathHeight;
+    PATH_SCALE = scaleX < scaleY ? scaleX : scaleY;
+    if (PATH_SCALE > 1) PATH_SCALE = 1;
+  }
+
   Brain.Screen.clearScreen();
 
   if (USE_PURE_PURSUIT) {
@@ -587,11 +612,22 @@ void displayShapes() {
 
 
 
+float presetScale() {
+  float scale = 1;
+  if (WHITEBOARD_WIDTH > 0 && WHITEBOARD_HEIGHT > 0) {
+    float minSide = WHITEBOARD_WIDTH < WHITEBOARD_HEIGHT ? WHITEBOARD_WIDTH : WHITEBOARD_HEIGHT;
+    scale = minSide / 30.0;
+    if (scale > 1) scale = 1;
+  }
+  return scale;
+}
+
 void drawSquare(int speed){
+  float sideDegrees = 540 * presetScale();
   for(int i = 0; i < 4; i ++) {
     DriveMotors.resetPosition();
     DriveMotors.spin(forward, speed, percent);
-    while (LeftDrive.position(degrees) < 540) {
+    while (LeftDrive.position(degrees) < sideDegrees) {
       wait(20, msec);
     }
     DriveMotors.stop(brake);
@@ -604,9 +640,15 @@ void drawSquare(int speed){
 }
 
 void drawCircle(int speed){
+  float radius = 15 * presetScale();
+  float innerSpeed = 0;
+  if (radius > TRACK_WIDTH_CM / 2.0) {
+    innerSpeed = speed * (radius - TRACK_WIDTH_CM / 2.0) /
+                 (radius + TRACK_WIDTH_CM / 2.0);
+  }
   BrainInertial.setRotation(0, degrees);
   LeftDrive.spin(forward, speed, percent);
-  RightDrive.spin(forward, speed / 2, percent);
+  RightDrive.spin(forward, innerSpeed, percent);
 
   while (BrainInertial.rotation(degrees) < 360) {
     wait(20, msec);
@@ -616,10 +658,11 @@ void drawCircle(int speed){
 }
 
 void drawTriangle(int speed){
+  float sideDegrees = 540 * presetScale();
   for(int i = 0; i < 3; i ++) {
     DriveMotors.resetPosition();
     DriveMotors.spin(forward, speed, percent);
-    while (LeftDrive.position(degrees) < 540) {
+    while (LeftDrive.position(degrees) < sideDegrees) {
       wait(20, msec);
     }
     DriveMotors.stop(brake);
@@ -652,7 +695,29 @@ void path_pre_shape() {
   liftMarker();
 }
 
+void calibrateDimensions() {
+  for(int i = 0; i <= 3; i++) {
+    DriveMotors.resetPosition();
+    DriveMotors.spin(forward, 40, percent);
+    while(Distance12.objectDistance(inches) < 0.3) {
+      wait(10,msec);
+    }
+    DriveMotors.stop(brake);
 
+    float leftDeg = LeftDrive.position(degrees);
+    float rightDeg = RightDrive.position(degrees);
+    float legCm = ((leftDeg + rightDeg) / 2.0) / DEGREES_PER_CM;
+    if (i == 0) {
+      WHITEBOARD_WIDTH = legCm;
+    }
+    if (i == 1) {
+      WHITEBOARD_HEIGHT = legCm;
+    }
+
+    rotateRobot(90, 20);
+    DriveMotors.stop(brake);
+  }
+}
 
 int main() {
   calibrateDrivetrain();
@@ -690,9 +755,11 @@ int main() {
   if (selectedMode == 0) {
     Brain.Screen.clearScreen();
     displayShapes();
+    calibrateDimensions();
     path_pre_shape();
 
   } else {
+    calibrateDimensions();
     dynamicPath();
   }
 }
