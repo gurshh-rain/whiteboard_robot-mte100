@@ -8,11 +8,12 @@
 /*                                                                                        */                                                              
 /*    Configuration:    BaseBot with Sensors (Drivetrain 2-motor, Inertial)               */
 /*                      Inertial Sensor (Brain Internal)                                  */
-/*                      Marker Motor in Port 2                                            */
-/*                      Bumper in Port 6                                                  */
-/*                      Left Motor in Port 7                                              */
-/*                      Optical Sensor in Port 9                                          */
-/*                      Right Motor in Port 10                                            */
+/*                      Left Motor in Port 6                                              */
+/*                      Right Motor in Port 3                                             */
+/*                      Horizontal Motor in Port 9                                        */
+/*                      Marker Motor in Port 7                                            */
+/*                      Optical Sensor in Port 5                                          */
+/*                      Distance Sensor in Port 12                                        */
 /*                                                                                        */                                                              
 /*----------------------------------------------------------------------------------------*/
 
@@ -28,6 +29,7 @@ brain Brain;
 inertial BrainInertial = inertial();
 motor LeftDrive = motor(PORT6, 1, false);
 motor RightDrive = motor(PORT3, 1, true);
+motor HorizontalDrive = motor(PORT9, 1, false);
 
 motor_group DriveMotors = motor_group(LeftDrive, RightDrive);
 
@@ -106,6 +108,7 @@ const bool USE_PURE_PURSUIT = true;
 
 //pure pursuit tuning
 const float DEGREES_PER_CM = 18.0;       //motor degrees per cm of travel (200mm wheel)
+const float HORIZONTAL_DEGREES_PER_CM = 18.0;
 const float TRACK_WIDTH_CM = 16.0;       //distance between left and right wheels, measure this
 const float LOOKAHEAD_CM = 5.0;          //bigger = smoother but cuts corners more
 const float MIN_POINT_SPACING_CM = 0.5;  //drop points closer than this
@@ -114,6 +117,7 @@ const float TURN_IN_PLACE_DEG = 20.0;    //heading error before a subpath that n
 const float END_TOLERANCE_CM = 0.5;
 const int MIN_PATH_SPEED = 12;
 const float SLOW_DOWN_GAIN = 6.0;        //percent per cm left near the end of a subpath
+const float HEADING_HOLD_GAIN = 1.2;
 const int MAX_STROKE_POINTS = 600;
 
 const float DEG_TO_RAD = 3.14159 / 180.0;
@@ -190,7 +194,23 @@ struct Pose {
 Pose robotPose = {0, 0, 0};
 float lastLeftDegrees = 0;
 float lastRightDegrees = 0;
+float lastHorizontalDegrees = 0;
 float odometryHeadingOffset = 0;
+
+//maps path cm back onto the brain screen
+struct ScreenMap {
+  float minX;
+  float minY;
+  float scale;
+};
+
+int screenX(float xCm, ScreenMap map) {
+  return 5 + (xCm - map.minX) * map.scale;
+}
+
+int screenY(float yCm, ScreenMap map) {
+  return 5 + (yCm - map.minY) * map.scale;
+}
 
 void resetOdometry(float x, float y, float heading = 0) {
   BrainInertial.setRotation(0, degrees);
@@ -198,20 +218,24 @@ void resetOdometry(float x, float y, float heading = 0) {
   robotPose = {x, y, heading};
   lastLeftDegrees = LeftDrive.position(degrees);
   lastRightDegrees = RightDrive.position(degrees);
+  lastHorizontalDegrees = HorizontalDrive.position(degrees);
 }
 
 void updateOdometry() {
   float left = LeftDrive.position(degrees);
   float right = RightDrive.position(degrees);
-  float distanceCm = ((left - lastLeftDegrees) + (right - lastRightDegrees)) / 2.0 / DEGREES_PER_CM;
+  float horizontal = HorizontalDrive.position(degrees);
+  float forwardCm = ((left - lastLeftDegrees) + (right - lastRightDegrees)) / 2.0 / DEGREES_PER_CM;
+  float lateralCm = (horizontal - lastHorizontalDegrees) / HORIZONTAL_DEGREES_PER_CM;
   lastLeftDegrees = left;
   lastRightDegrees = right;
+  lastHorizontalDegrees = horizontal;
 
   float newHeading = odometryHeadingOffset + BrainInertial.rotation(degrees);
   //integrate along the average heading over this step
   float midHeading = (robotPose.heading + newHeading) / 2.0 * DEG_TO_RAD;
-  robotPose.x += distanceCm * cos(midHeading);
-  robotPose.y += distanceCm * sin(midHeading);
+  robotPose.x += forwardCm * cos(midHeading) - lateralCm * sin(midHeading);
+  robotPose.y += forwardCm * sin(midHeading) + lateralCm * cos(midHeading);
   robotPose.heading = newHeading;
 }
 
@@ -223,6 +247,14 @@ float wrapAngle(float angle) {
     angle += 360;
   }
   return angle;
+}
+
+void spinHDriveMotor(motor &driveMotor, float speed) {
+  if (speed >= 0) {
+    driveMotor.spin(forward, speed, percent);
+  } else {
+    driveMotor.spin(reverse, -speed, percent);
+  }
 }
 
 float headingErrorTo(float x, float y) {
@@ -265,16 +297,10 @@ bool findLookahead(const float *xs, const float *ys, int count, float &progress,
 }
 
 //follows one smooth piece of path (no sharp corners) with pure pursuit
-void followSubpath(const float *xs, const float *ys, int count) {
+void followSubpath(const float *xs, const float *ys, int count, ScreenMap map,
+                   bool drawing = true) {
   if (count < 2) {
     return;
-  }
-
-  //pure pursuit can't recover from facing the wrong way, so point turn first
-  float startError = headingErrorTo(xs[1], ys[1]);
-  if (startError > TURN_IN_PLACE_DEG || startError < -TURN_IN_PLACE_DEG) {
-    rotateRobot(startError, TURN_SPEED);
-    updateOdometry();
   }
 
   float endX = xs[count - 1];
@@ -286,8 +312,17 @@ void followSubpath(const float *xs, const float *ys, int count) {
   float lookX = xs[1];
   float lookY = ys[1];
 
+  Brain.Screen.setPenColor(color::white);
+
   while (true) {
+    float prevX = robotPose.x;
+    float prevY = robotPose.y;
     updateOdometry();
+    if (drawing) {
+      Brain.Screen.drawLine(screenX(prevX, map), screenY(prevY, map),
+                            screenX(robotPose.x, map), screenY(robotPose.y, map));
+    }
+
     float toEndX = endX - robotPose.x;
     float toEndY = endY - robotPose.y;
     float distanceToEnd = sqrt(toEndX * toEndX + toEndY * toEndY);
@@ -309,41 +344,49 @@ void followSubpath(const float *xs, const float *ys, int count) {
       findLookahead(xs, ys, count, progress, lookX, lookY);
     }
 
-    //sideways offset of the lookahead point in the robot's frame (+ = right)
     float headingRad = robotPose.heading * DEG_TO_RAD;
     float dx = lookX - robotPose.x;
     float dy = lookY - robotPose.y;
-    float lateral = -dx * sin(headingRad) + dy * cos(headingRad);
-    float lookDistanceSq = dx * dx + dy * dy;
-    if (lookDistanceSq < 0.0001) {
-      lookDistanceSq = 0.0001;
+    float lookDistance = sqrt(dx * dx + dy * dy);
+    if (lookDistance < 0.0001) {
+      lookDistance = 0.0001;
     }
-    float curvature = 2 * lateral / lookDistanceSq;
+    float forwardRatio = (dx * cos(headingRad) + dy * sin(headingRad)) / lookDistance;
+    float lateral = -dx * sin(headingRad) + dy * cos(headingRad);
+    float lateralRatio = lateral / lookDistance;
 
     float speed = MIN_PATH_SPEED + distanceToEnd * SLOW_DOWN_GAIN;
     if (speed > PATH_SPEED) {
       speed = PATH_SPEED;
     }
 
-    float leftSpeed = speed * (1 + curvature * TRACK_WIDTH_CM / 2);
-    float rightSpeed = speed * (1 - curvature * TRACK_WIDTH_CM / 2);
+    float forwardSpeed = speed * forwardRatio;
+    float horizontalSpeed = speed * lateralRatio;
+    float turnSpeed = wrapAngle(odometryHeadingOffset - robotPose.heading) * HEADING_HOLD_GAIN;
+    float leftSpeed = forwardSpeed + turnSpeed;
+    float rightSpeed = forwardSpeed - turnSpeed;
 
-    //keep the left/right ratio if either side would saturate
     float largest = fabs(leftSpeed);
     if (fabs(rightSpeed) > largest) {
       largest = fabs(rightSpeed);
     }
+    if (fabs(horizontalSpeed) > largest) {
+      largest = fabs(horizontalSpeed);
+    }
     if (largest > 100) {
       leftSpeed = leftSpeed * 100 / largest;
       rightSpeed = rightSpeed * 100 / largest;
+      horizontalSpeed = horizontalSpeed * 100 / largest;
     }
 
-    LeftDrive.spin(forward, leftSpeed, percent);
-    RightDrive.spin(forward, rightSpeed, percent);
+    spinHDriveMotor(LeftDrive, leftSpeed);
+    spinHDriveMotor(RightDrive, rightSpeed);
+    spinHDriveMotor(HorizontalDrive, horizontalSpeed);
     wait(20, msec);
   }
 
   DriveMotors.stop(brake);
+  HorizontalDrive.stop(brake);
   updateOdometry();
 }
 
@@ -355,7 +398,7 @@ float cornerAngle(const float *xs, const float *ys, int i) {
 }
 
 template <typename Point>
-void purePursuitPath(const Point *path, int count) {
+void purePursuitPath(const Point *path, int count, ScreenMap map) {
   static float xs[MAX_STROKE_POINTS];
   static float ys[MAX_STROKE_POINTS];
 
@@ -389,7 +432,7 @@ void purePursuitPath(const Point *path, int count) {
       liftMarker();
       float transitX[2] = {robotPose.x, xs[0]};
       float transitY[2] = {robotPose.y, ys[0]};
-      followSubpath(transitX, transitY, 2);
+      followSubpath(transitX, transitY, 2, map, false);
     }
 
     lowerMarker();
@@ -398,20 +441,21 @@ void purePursuitPath(const Point *path, int count) {
     int start = 0;
     for (int j = 1; j < n; j++) {
       if (j == n - 1 || cornerAngle(xs, ys, j) > CORNER_ANGLE_DEG) {
-        followSubpath(xs + start, ys + start, j - start + 1);
+        followSubpath(xs + start, ys + start, j - start + 1, map);
         start = j;
       }
     }
     liftMarker();
   }
   DriveMotors.stop(brake);
+  HorizontalDrive.stop(brake);
 }
 
 template <typename Point>
-void pointToPointPath(const Point *path, int count) {
-  float currentHeading = 0;
-
-  BrainInertial.setRotation(0, degrees);
+void pointToPointPath(const Point *path, int count, ScreenMap map) {
+  float originX = path[0].x * PIXELS_TO_UNITS;
+  float originY = path[0].y * PIXELS_TO_UNITS;
+  resetOdometry(originX, originY);
   for (int i = 1; i < count; i++) {
     Point prev = path[i - 1];
     Point curr = path[i];
@@ -430,51 +474,74 @@ void pointToPointPath(const Point *path, int count) {
 
     //ignore duplicate points
     if (pixelDistance >= 1) {
-      //use atan2 for relative heading
-      float targetHeading = atan2(dy, dx) * 180.0 / 3.14159;
-      float turnAngle = wrapAngle(targetHeading - currentHeading);
-
-      rotateRobot(turnAngle, TURN_SPEED);
-      currentHeading = targetHeading;
-
-      float distanceCm = pixelDistance * PIXELS_TO_UNITS * PATH_SCALE;
-      float targetDegrees = distanceCm * DEGREES_PER_CM;
-
-      drivePathSegment(targetDegrees);
+      float segmentX[2] = {
+          originX + (prev.x - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE,
+          originX + (curr.x - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE};
+      float segmentY[2] = {
+          originY + (prev.y - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE,
+          originY + (curr.y - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE};
+      followSubpath(segmentX, segmentY, 2, map, drawing);
     }
   }
   DriveMotors.stop(brake);
+  HorizontalDrive.stop(brake);
   liftMarker();
 }
 
 template <typename Point>
 void runPath(const Point *path, int count) {
+  int minX = path[0].x, maxX = path[0].x;
+  int minY = path[0].y, maxY = path[0].y;
+  for (int i = 1; i < count; i++) {
+    if (path[i].x < minX) minX = path[i].x;
+    if (path[i].x > maxX) maxX = path[i].x;
+    if (path[i].y < minY) minY = path[i].y;
+    if (path[i].y > maxY) maxY = path[i].y;
+  }
+  float pathWidth = (maxX - minX) * PIXELS_TO_UNITS;
+  float pathHeight = (maxY - minY) * PIXELS_TO_UNITS;
+  if (pathWidth < 1) pathWidth = 1;
+  if (pathHeight < 1) pathHeight = 1;
+
   PATH_SCALE = 1;
   if (WHITEBOARD_WIDTH > 0 && WHITEBOARD_HEIGHT > 0) {
-    int minX = path[0].x, maxX = path[0].x;
-    int minY = path[0].y, maxY = path[0].y;
-    for (int i = 1; i < count; i++) {
-      if (path[i].x < minX) minX = path[i].x;
-      if (path[i].x > maxX) maxX = path[i].x;
-      if (path[i].y < minY) minY = path[i].y;
-      if (path[i].y > maxY) maxY = path[i].y;
-    }
-    float pathWidth = (maxX - minX) * PIXELS_TO_UNITS;
-    float pathHeight = (maxY - minY) * PIXELS_TO_UNITS;
-    if (pathWidth < 1) pathWidth = 1;
-    if (pathHeight < 1) pathHeight = 1;
     float scaleX = WHITEBOARD_WIDTH / pathWidth;
     float scaleY = WHITEBOARD_HEIGHT / pathHeight;
     PATH_SCALE = scaleX < scaleY ? scaleX : scaleY;
     if (PATH_SCALE > 1) PATH_SCALE = 1;
   }
 
-  Brain.Screen.clearScreen();
+  //map the scaled path (in cm) onto the brain screen
+  float originX = path[0].x * PIXELS_TO_UNITS;
+  float originY = path[0].y * PIXELS_TO_UNITS;
+  float mapMinX = originX + (minX - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE;
+  float mapMinY = originY + (minY - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE;
+  float screenScaleX = 150.0 / (pathWidth * PATH_SCALE);
+  float screenScaleY = 98.0 / (pathHeight * PATH_SCALE);
+  float screenScale = screenScaleX < screenScaleY ? screenScaleX : screenScaleY;
+  ScreenMap map = {mapMinX, mapMinY, screenScale};
 
+  Brain.Screen.clearScreen(color::black);
+  Brain.Screen.setPenWidth(2);
+  Brain.Screen.setPenColor("#404040");
+
+  //draw grey path
+  for (int i = 1; i < count; i++) {
+    if (path[i - 1].stroke == path[i].stroke) {
+      Brain.Screen.drawLine(
+          screenX(originX + (path[i - 1].x - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE, map),
+          screenY(originY + (path[i - 1].y - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE, map),
+          screenX(originX + (path[i].x - path[0].x) * PIXELS_TO_UNITS * PATH_SCALE, map),
+          screenY(originY + (path[i].y - path[0].y) * PIXELS_TO_UNITS * PATH_SCALE, map));
+    }
+  }
+
+  //pure pursuit draws the robot's actual tracked position in white,
+  //point to point draws each target segment once it's done
   if (USE_PURE_PURSUIT) {
-    purePursuitPath(path, count);
+    purePursuitPath(path, count, map);
   } else {
-    pointToPointPath(path, count);
+    pointToPointPath(path, count, map);
   }
 }
 
@@ -622,55 +689,73 @@ float presetScale() {
   return scale;
 }
 
+void driveHVector(float forwardCm, float lateralCm, int speed) {
+  float distanceCm = sqrt(forwardCm * forwardCm + lateralCm * lateralCm);
+  if (distanceCm < 0.01) {
+    return;
+  }
+
+  float forwardRatio = forwardCm / distanceCm;
+  float lateralRatio = lateralCm / distanceCm;
+  DriveMotors.resetPosition();
+  HorizontalDrive.resetPosition();
+
+  float progress = 0;
+  while (progress < distanceCm) {
+    float remaining = distanceCm - progress;
+    float driveSpeed = speed;
+    if (remaining < 3) {
+      driveSpeed = 10 + (speed - 10) * remaining / 3;
+    }
+
+    float turnSpeed = -BrainInertial.rotation(degrees) * HEADING_HOLD_GAIN;
+    spinHDriveMotor(LeftDrive, driveSpeed * forwardRatio + turnSpeed);
+    spinHDriveMotor(RightDrive, driveSpeed * forwardRatio - turnSpeed);
+    spinHDriveMotor(HorizontalDrive, driveSpeed * lateralRatio);
+
+    float measuredForward =
+        (LeftDrive.position(degrees) + RightDrive.position(degrees)) / 2.0 / DEGREES_PER_CM;
+    float measuredLateral =
+        HorizontalDrive.position(degrees) / HORIZONTAL_DEGREES_PER_CM;
+    progress = measuredForward * forwardRatio + measuredLateral * lateralRatio;
+    wait(20, msec);
+  }
+
+  DriveMotors.stop(brake);
+  HorizontalDrive.stop(brake);
+}
+
 void drawSquare(int speed){
-  float sideDegrees = 540 * presetScale();
+  float sideCm = 30 * presetScale();
   for(int i = 0; i < 4; i ++) {
-    DriveMotors.resetPosition();
-    DriveMotors.spin(forward, speed, percent);
-    while (LeftDrive.position(degrees) < sideDegrees) {
-      wait(20, msec);
-    }
-    DriveMotors.stop(brake);
+    if (i == 0) driveHVector(sideCm, 0, speed);
+    if (i == 1) driveHVector(0, sideCm, speed);
+    if (i == 2) driveHVector(-sideCm, 0, speed);
+    if (i == 3) driveHVector(0, -sideCm, speed);
     wait(250, msec);
-    if (i < 3) {
-      rotateRobot(90, 20);
-      wait(250, msec);
-    }
   }
 }
 
 void drawCircle(int speed){
   float radius = 15 * presetScale();
-  float innerSpeed = 0;
-  if (radius > TRACK_WIDTH_CM / 2.0) {
-    innerSpeed = speed * (radius - TRACK_WIDTH_CM / 2.0) /
-                 (radius + TRACK_WIDTH_CM / 2.0);
+  float previousX = radius;
+  float previousY = 0;
+  for (int i = 1; i <= 48; i++) {
+    float angle = 2 * 3.14159 * i / 48;
+    float x = radius * cos(angle);
+    float y = radius * sin(angle);
+    driveHVector(x - previousX, y - previousY, speed);
+    previousX = x;
+    previousY = y;
   }
-  BrainInertial.setRotation(0, degrees);
-  LeftDrive.spin(forward, speed, percent);
-  RightDrive.spin(forward, innerSpeed, percent);
-
-  while (BrainInertial.rotation(degrees) < 360) {
-    wait(20, msec);
-  }
-
-  DriveMotors.stop(brake);
 }
 
 void drawTriangle(int speed){
-  float sideDegrees = 540 * presetScale();
+  float sideCm = 30 * presetScale();
   for(int i = 0; i < 3; i ++) {
-    DriveMotors.resetPosition();
-    DriveMotors.spin(forward, speed, percent);
-    while (LeftDrive.position(degrees) < sideDegrees) {
-      wait(20, msec);
-    }
-    DriveMotors.stop(brake);
+    float angle = i * 120 * DEG_TO_RAD;
+    driveHVector(sideCm * cos(angle), sideCm * sin(angle), speed);
     wait(250, msec);
-    if (i < 2) {
-      rotateRobot(120, 20);
-      wait(250, msec);
-    }
   }
 }
 
@@ -755,11 +840,12 @@ int main() {
   if (selectedMode == 0) {
     Brain.Screen.clearScreen();
     displayShapes();
-    calibrateDimensions();
+    //calibrateDimensions();
     path_pre_shape();
 
   } else {
-    calibrateDimensions();
-    dynamicPath();
+    Brain.Screen.clearScreen();
+    Brain.Screen.setCursor(1, 1);
+    imagePath();
   }
 }
