@@ -155,16 +155,11 @@ class DrawingWindow:
 
         try:
             cpp_content = "#ifndef PATH_DATA_H\n#define PATH_DATA_H\n\n"
-            cpp_content += "struct PathPoint {\n"
-            cpp_content += "    int stroke;\n"
-            cpp_content += "    int point;\n"
-            cpp_content += "    int x;\n"
-            cpp_content += "    int y;\n"
-            cpp_content += "};\n\n"
+            cpp_content += '#include "path_point.h"\n\n'
 
-            cpp_content += "const PathPoint ROBOT_PATH[] = {\n"
+            cpp_content += "inline PathView drawnPathData() {\n"
+            cpp_content += "  static const PathPoint points[] = {\n"
 
-            points_count = 0
             strokes = {}
             with open(self.last_saved_path, mode="r") as file:
                 reader = csv.DictReader(file)
@@ -181,10 +176,8 @@ class DrawingWindow:
                         f"    {{{stroke_number}, {point_number}, "
                         f"{point[0]}, {point[1]}}},\n"
                     )
-                    points_count += 1
 
-            cpp_content += "};\n\n"
-            cpp_content += f"const int PATH_POINTS_COUNT = {points_count};\n"
+            cpp_content += "  };\n  return {points, sizeof(points) / sizeof(points[0])};\n}\n"
             cpp_content += "#endif"
 
             with open(header_path, "w") as f:

@@ -84,7 +84,7 @@ inline void emit(const std::string &message) {
 
 // VEX Constants
 enum Direction { forward, reverse };
-enum Unit { percent, degrees, msec };
+enum Unit { percent, degrees, msec, inches };
 enum BrakeMode { brake, hold, coast };
 
 class color {
@@ -141,8 +141,8 @@ inline void vexTaskSleep(int amount) {
 class motor {
  public:
   motor(int port, int gears = 1, bool reversed = false) : port_(port) {
-    //the marker motor stalls on the board 120 degrees down
-    if (port == PORT2) simulator::motors[port].maxPosition = 120;
+    //The current robot's marker motor stalls on the board 120 degrees down.
+    if (port == PORT5) simulator::motors[port].maxPosition = 120;
   }
   void setMaxTorque(double, Unit) {}
   void spin(Direction dir, double speed, Unit) {
@@ -349,7 +349,11 @@ class brain {
 
 class touchled { public: explicit touchled(int) {} };
 class optical { public: explicit optical(int) {} };
-class distance { public: explicit distance(int) {} };
+class distance {
+ public:
+  explicit distance(int) {}
+  double objectDistance(Unit) { return 100; }
+};
 class bumper { public: explicit bumper(int) {} };
 
 }

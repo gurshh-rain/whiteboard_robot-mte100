@@ -1,14 +1,10 @@
 #ifndef PATH_DATA_H
 #define PATH_DATA_H
 
-struct PathPoint {
-    int stroke;
-    int point;
-    int x;
-    int y;
-};
+#include "path_point.h"
 
-const PathPoint ROBOT_PATH[] = {
+inline PathView drawnPathData() {
+  static const PathPoint points[] = {
     {0, 0, 171, 97},
     {0, 1, 170, 97},
     {0, 2, 169, 97},
@@ -661,7 +657,7 @@ const PathPoint ROBOT_PATH[] = {
     {4, 29, 267, 428},
     {4, 30, 267, 428},
     {4, 31, 268, 428},
-};
-
-const int PATH_POINTS_COUNT = 652;
+  };
+  return {points, sizeof(points) / sizeof(points[0])};
+}
 #endif

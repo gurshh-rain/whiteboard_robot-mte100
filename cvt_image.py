@@ -27,7 +27,7 @@ def smooth_points(points, passes=2):
 
 
 project_folder = Path(__file__).resolve().parent
-image = cv.imread(str(project_folder / "test.png"), cv.IMREAD_GRAYSCALE)
+image = cv.imread(str(project_folder / "3D-Cad.png"), cv.IMREAD_GRAYSCALE)
 
 blur = cv.GaussianBlur(image, (11,11), 0)
 output_img = cv.Canny(blur, threshold1=100, threshold2=200)
@@ -51,13 +51,9 @@ header_path = project_folder / "src" / "image_path_data.h"
 with header_path.open("w", encoding="utf-8") as file:
     file.write("#ifndef IMAGE_PATH_DATA_H\n")
     file.write("#define IMAGE_PATH_DATA_H\n\n")
-    file.write("struct ImagePathPoint {\n")
-    file.write("    int stroke;\n")
-    file.write("    int point;\n")
-    file.write("    int x;\n")
-    file.write("    int y;\n")
-    file.write("};\n\n")
-    file.write("const ImagePathPoint IMAGE_PATH[] = {\n")
+    file.write('#include "path_point.h"\n\n')
+    file.write("inline PathView imagePathData() {\n")
+    file.write("  static const PathPoint points[] = {\n")
 
     point_count = 0
     for stroke_number, path in enumerate(image_paths):
@@ -68,8 +64,7 @@ with header_path.open("w", encoding="utf-8") as file:
             )
             point_count += 1
 
-    file.write("};\n\n")
-    file.write(f"const int IMAGE_PATH_POINTS_COUNT = {point_count};\n\n")
+    file.write("  };\n  return {points, sizeof(points) / sizeof(points[0])};\n}\n\n")
     file.write("#endif\n")
 
 cv.imwrite(str(project_folder / "output_edges.png"), output_img)
