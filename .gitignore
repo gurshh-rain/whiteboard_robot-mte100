@@ -2,3 +2,4 @@
 /build
 /simulator/build
 compile_commands.json
+/architecture/architecture.md
