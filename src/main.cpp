@@ -316,7 +316,9 @@ bool driveToEdge(float targetHeading, float &travelledCm, bool inkTest, MarkerSt
   lowestHue = 360;
   int edgeReads = 0;
   int elapsed = 0;
-  while (edgeReads < EDGE_CONFIRM_READS && elapsed < MEASURE_TIMEOUT_MSEC && !status.drawingCancelled) {
+  bool inkMissing = false;
+  while (edgeReads < EDGE_CONFIRM_READS && elapsed < MEASURE_TIMEOUT_MSEC && !status.drawingCancelled &&
+         !inkMissing) {
     float travelled = ((LeftDrive.position(degrees) + RightDrive.position(degrees)) / 2.0f - startDegrees) / DEGREES_PER_CM;
 
     if (inkState == INK_WAITING && travelled >= INK_STROKE_START_CM) {
@@ -333,15 +335,19 @@ bool driveToEdge(float targetHeading, float &travelledCm, bool inkTest, MarkerSt
                (lowestHue < INK_HUE_THRESHOLD ||
                 travelled >= INK_STROKE_START_CM + INK_STROKE_LENGTH_CM + INK_CHECK_WINDOW_CM)) {
       inkState = INK_DONE;
+      inkMissing = lowestHue >= INK_HUE_THRESHOLD;
+      Optical9.setLight(ledState::off);
     }
 
     if (inkTest) {
-      float hue = Optical9.hue();
-      if (inkState == INK_DRAWING || inkState == INK_CHECKING) {
-        if (hue < lowestHue) lowestHue = hue;
+      if (inkState != INK_DONE) {
+        float hue = Optical9.hue();
+        if (inkState == INK_DRAWING || inkState == INK_CHECKING) {
+          if (hue < lowestHue) lowestHue = hue;
+        }
+        Brain.Screen.setCursor(4, 1);
+        Brain.Screen.print("COLOR %.0f    ", hue);
       }
-      Brain.Screen.setCursor(4, 1);
-      Brain.Screen.print("COLOR %.0f    ", hue);
       Brain.Screen.setCursor(5, 1);
       if (inkState == INK_WAITING) {
         Brain.Screen.print("INK TEST SOON     ");
@@ -362,7 +368,7 @@ bool driveToEdge(float targetHeading, float &travelledCm, bool inkTest, MarkerSt
     } else {
       edgeReads = 0;
     }
-    if (edgeReads < EDGE_CONFIRM_READS) {
+    if (edgeReads < EDGE_CONFIRM_READS && !inkMissing) {
       driveAxes(MEASURE_SPEED, 0, MEASURE_SPEED, targetHeading);
       status.drawingCancelled = Brain.buttonCheck.pressing();
       wait(CONTROL_MS, msec);
@@ -372,22 +378,23 @@ bool driveToEdge(float targetHeading, float &travelledCm, bool inkTest, MarkerSt
   DriveMotors.stop(brake);
   HorizontalDrive.stop(brake);
   liftMarker(marker);
+  if (inkTest) {
+    Optical9.setLight(ledState::off);
+  }
   travelledCm = ((LeftDrive.position(degrees) + RightDrive.position(degrees)) / 2.0f - startDegrees) / DEGREES_PER_CM;
   return edgeReads >= EDGE_CONFIRM_READS;
 }
 
-void inkTestFailed(float lowestHue, DriveStatus &status) {
+void inkTestFailed(MarkerState &marker) {
   DriveMotors.stop(brake);
   HorizontalDrive.stop(brake);
-  Brain.Screen.clearScreen();
-  Brain.Screen.setCursor(1, 1);
-  Brain.Screen.print("NO INK DETECTED");
-  Brain.Screen.newLine();
-  Brain.Screen.print("LOWEST %.0f", lowestHue);
-  Brain.Screen.newLine();
-  Brain.Screen.print("NEED BELOW 20");
-  wait(4000, msec);
-  status.drawingCancelled = true;
+  liftMarker(marker);
+  MarkerMotor.stop(brake);
+  StartTouch.off();
+  vexSystemExitRequest();
+  while (true) {
+    wait(20, msec);
+  }
 }
 
 void measuringFailed(const char *reason, DriveStatus &status) {
@@ -424,9 +431,9 @@ BoardSize measureBoard(MarkerState &marker, DriveStatus &status) {
   float lowestHue = 360;
   bool topFound = driveToEdge(0, upCm, true, marker, lowestHue, status);
   if (status.drawingCancelled) return board;
+  if (upCm >= MIN_LEG_CM && lowestHue >= INK_HUE_THRESHOLD) inkTestFailed(marker);
   if (!topFound) { measuringFailed("NO TOP EDGE", status); return board; }
   if (upCm < MIN_LEG_CM) { measuringFailed("EDGE AT START", status); return board; }
-  if (lowestHue >= INK_HUE_THRESHOLD) { inkTestFailed(lowestHue, status); return board; }
 
   if (!turnToHeading(90, status)) {
     if (!status.drawingCancelled) measuringFailed("TURN RIGHT FAILED", status);
